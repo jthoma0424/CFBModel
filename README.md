@@ -169,3 +169,32 @@ Run `supabase/migrations/0007_pbp.sql` once. Then click **Pbp** on Admin (or jus
 - **The first run** backfills 4 weeks at a time. Click **Pbp** a couple of times, or let Daily catch up over a few days.
 - **Rating:** net adjusted EPA/play × 60 ≈ points. Its offense and defense also blend into totals. Check its slope in the Blend lab before giving it more weight.
 - **The Team page** shows the adjusted offense and defense numbers with FBS ranks.
+
+---
+
+## NFL, NBA and NHL
+
+Run `supabase/migrations/0008_pro.sql` once. Each league gets its own Slate, Power Rankings, Performance, Bets and Admin pages (switch with **NFL / NBA / NHL** in the header). Open a league's **Admin**, click **Setup** (teams, schedule and results so far), then **Daily**.
+
+**Data (no new API keys):**
+- **Schedules, scores, NBA box scores:** ESPN's public scoreboard and summary feeds.
+- **Outside ratings:** ESPN FPI (NFL), ESPN BPI (NBA), MoneyPuck expected goals (NHL), and Sagarin's Predictor for all three. You can also paste any site's ratings on Admin.
+- **Lines:** DraftKings via The Odds API, using the same key. NFL and NBA use spreads and totals (2 credits per pull). NHL uses moneyline, puck line and totals (3 credits per pull).
+
+**Models:**
+- **NFL:** opponent-adjusted points scored and allowed, shrunk toward the FPI/Sagarin blend. Spread = rating gap + home field, and totals come from offense vs. defense. Spread and total plays are flagged by edge in points, like college football.
+- **NBA:** tempo-free, like college basketball. Opponent-adjusted points per 100 possessions are built from box-score possessions and blended with BPI and Sagarin. Projected possessions = tempo × tempo / league tempo. The second game of a back-to-back gets a rating penalty (1.5 points by default).
+- **NHL:** expected goals for each team = league average + offense + opponent's defense ± home ice, using in-house goals (shootout goals removed), MoneyPuck xG and Sagarin.
+  - A Poisson model turns those expected goals into win probability (including OT and the shootout), the full distribution of the final total (an OT or shootout game adds one goal), and puck-line probabilities.
+  - Moneyline and totals plays are flagged by expected value per unit at the DraftKings price (4% and 5% by default). The puck line is shown but not flagged.
+  - Back-to-backs cost 0.15 goals.
+- **Manual adjustments** work the same way as in college. For NHL they're in goals, for example -0.3 when a backup goalie starts.
+- **NHL Performance** also shows a Brier score, model vs. the no-vig market. If the model's isn't lower, its moneyline edges are mostly noise.
+
+**Schedule (UTC):**
+- `15:30` `pro_daily`: all three leagues; games, box scores, ratings, lines, model.
+- `22:00` `pro_lines`: lines and predictions refresh before evening games.
+
+A league in its offseason skips the odds pull automatically, so no credits are used then.
+
+**Predictions** are made for the next 2 days (NBA/NHL) or 7 days (NFL), and they lock at the start of each game.

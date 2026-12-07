@@ -1,9 +1,32 @@
 {
   "crons": [
-    { "path": "/api/cron/daily", "schedule": "0 11 * * *" },
-    { "path": "/api/cron/odds", "schedule": "0 17 * * *" },
-    { "path": "/api/cron/model", "schedule": "15 17 * * *" },
-    { "path": "/api/cron/cbb_daily", "schedule": "0 15 * * *" },
-    { "path": "/api/cron/cbb_lines", "schedule": "0 21 * * *" }
+    {
+      "path": "/api/cron/daily",
+      "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/cron/odds",
+      "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/cron/model",
+      "schedule": "15 17 * * *"
+    },
+    {
+      "path": "/api/cron/cbb_daily",
+      "schedule": "0 15 * * *"
+    },
+    {
+      "path": "/api/cron/cbb_lines",
+      "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/cron/pro_daily",
+      "schedule": "30 15 * * *"
+    },
+    {
+      "path": "/api/cron/pro_lines",
+      "schedule": "0 22 * * *"
+    }
   ]
 }

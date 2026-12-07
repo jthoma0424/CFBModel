@@ -172,8 +172,15 @@ export async function deleteBet(form: FormData) {
 // ---------------------------------------------------------------------------
 // Manual team adjustments (both sports)
 // ---------------------------------------------------------------------------
+const SPORTS = ['cfb', 'cbb', 'nfl', 'nba', 'nhl'];
+const adminPath = (sport: string) => (sport === 'cbb' ? '/cbb/admin' : sport === 'cfb' ? '/admin' : `/pro/${sport}/admin`);
+
 async function rebuildFor(sport: string) {
-  if (sport === 'cbb') {
+  if (sport === 'nfl' || sport === 'nba' || sport === 'nhl') {
+    const { proCurrentSeason } = await import('@/lib/pro/ingest');
+    const { buildProPredictions } = await import('@/lib/pro/model');
+    await buildProPredictions(sport, await proCurrentSeason(sport));
+  } else if (sport === 'cbb') {
     const { cbbCurrentSeason } = await import('@/lib/cbb/ingest');
     const { buildCbbPredictions } = await import('@/lib/cbb/model');
     await buildCbbPredictions(await cbbCurrentSeason());
@@ -185,10 +192,10 @@ async function rebuildFor(sport: string) {
 }
 
 export async function addAdjustment(form: FormData) {
-  const sport = form.get('sport') === 'cbb' ? 'cbb' : 'cfb';
-  const back = sport === 'cbb' ? '/cbb/admin' : '/admin';
+  const sport = SPORTS.includes(String(form.get('sport'))) ? String(form.get('sport')) : 'cfb';
+  const back = adminPath(sport);
   const teamId = Number(form.get('team_id')), points = Number(form.get('points'));
-  if (!teamId || !Number.isFinite(points) || points === 0) redirect(`${back}?error=${encodeURIComponent('Pick a team and enter a non-zero number of points.')}#adjustments`);
+  if (!teamId || !Number.isFinite(points) || points === 0) redirect(`${back}?error=${encodeURIComponent('Pick a team and enter a non-zero number.')}#adjustments`);
   const res = await db().from('team_adjustments').insert({
     sport, team_id: teamId, points,
     note: String(form.get('note') || '') || null,
@@ -202,9 +209,9 @@ export async function addAdjustment(form: FormData) {
 }
 
 export async function deleteAdjustment(form: FormData) {
-  const sport = form.get('sport') === 'cbb' ? 'cbb' : 'cfb';
+  const sport = SPORTS.includes(String(form.get('sport'))) ? String(form.get('sport')) : 'cfb';
   await db().from('team_adjustments').delete().eq('id', Number(form.get('id')));
   await rebuildFor(sport);
   revalidatePath('/', 'layout');
-  redirect(`${sport === 'cbb' ? '/cbb/admin' : '/admin'}?saved=removed adjustment#adjustments`);
+  redirect(`${adminPath(sport)}?saved=removed adjustment#adjustments`);
 }

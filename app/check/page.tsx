@@ -98,6 +98,12 @@ export default async function Check() {
         ok: !blendErr && !twErr,
         detail: blendErr || twErr ? 'Not run yet → paste supabase/migrations/0006_blend.sql into the Supabase SQL Editor and click Run.' : 'Installed',
       });
+      const { error: proErr } = await db.from('pro_settings').select('league').limit(1);
+      rows.push({
+        name: 'NFL / NBA / NHL update (0008_pro.sql)',
+        ok: !proErr,
+        detail: proErr ? 'Not run yet → paste supabase/migrations/0008_pro.sql into the Supabase SQL Editor and click Run.' : 'Installed',
+      });
       const { error: pbpErr } = await db.from('team_game_pbp').select('game_id').limit(1);
       rows.push({
         name: 'Play-by-play update (0007_pbp.sql)',

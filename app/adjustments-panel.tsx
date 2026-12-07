@@ -3,7 +3,7 @@ import { addAdjustment, deleteAdjustment } from './actions';
 import { fmtSigned, signClass } from '@/lib/format';
 
 /** Admin section to add/remove manual team adjustments (injuries, suspensions…). */
-export async function AdjustmentsPanel({ sport, teams }: { sport: 'cfb' | 'cbb'; teams: { id: number; school: string }[] }) {
+export async function AdjustmentsPanel({ sport, teams }: { sport: string; teams: { id: number; school: string }[] }) {
   const { data, error } = await db().from('team_adjustments').select('*').eq('sport', sport).order('start_date', { ascending: false });
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const name = new Map(teams.map((t) => [t.id, t.school]));
@@ -18,7 +18,7 @@ export async function AdjustmentsPanel({ sport, teams }: { sport: 'cfb' | 'cbb';
       ) : (
         <>
           <p className="sub" style={{ marginBottom: 8 }}>
-            Points added to a team&apos;s rating for games in the date range, e.g. <b>-7</b> for a starting QB out{sport === 'cbb' ? <> or <b>-4</b> for a star guard out</> : null}.
+            Points added to a team&apos;s rating for games in the date range, e.g. {sport === 'nhl' ? <><b>-0.3</b> (goals) for a backup goalie starting</> : <><b>-7</b> for a starting QB out</>}{sport === 'cbb' || sport === 'nba' ? <> or <b>-4</b> for a star guard out</> : null}.
             The spread moves by the full amount; about 70% comes off that team&apos;s projected points and 30% goes to the opponent, so totals move too.
             Saving re-runs this week&apos;s predictions right away. Games already started keep their locked numbers.
           </p>
@@ -30,7 +30,7 @@ export async function AdjustmentsPanel({ sport, teams }: { sport: 'cfb' | 'cbb';
                 {teams.map((t) => <option key={t.id} value={t.id}>{t.school}</option>)}
               </select>
             </label>
-            <label>Points (+ stronger / − weaker)<input name="points" type="number" step="0.5" required placeholder="-7" /></label>
+            <label>{sport === 'nhl' ? 'Goals' : 'Points'} (+ stronger / − weaker)<input name="points" type="number" step={sport === 'nhl' ? '0.05' : '0.5'} required placeholder={sport === 'nhl' ? '-0.3' : '-7'} /></label>
             <label>Note<input name="note" placeholder="QB out (ankle)" /></label>
             <label>From<input name="start_date" type="date" defaultValue={today} /></label>
             <label>Until (blank = until removed)<input name="end_date" type="date" /></label>

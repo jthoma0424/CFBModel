@@ -3,28 +3,29 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-const FOOTBALL = [
-  ['/', 'Slate'], ['/rankings', 'Power Rankings'], ['/performance', 'Performance'], ['/bets', 'Bets'], ['/admin', 'Admin'],
+const SPORTS: { key: string; label: string; base: string }[] = [
+  { key: 'cfb', label: '🏈 CFB', base: '' },
+  { key: 'cbb', label: '🏀 CBB', base: '/cbb' },
+  { key: 'nfl', label: '🏈 NFL', base: '/pro/nfl' },
+  { key: 'nba', label: '🏀 NBA', base: '/pro/nba' },
+  { key: 'nhl', label: '🏒 NHL', base: '/pro/nhl' },
 ];
-const BASKETBALL = [
-  ['/cbb', 'Slate'], ['/cbb/rankings', 'Power Rankings'], ['/cbb/performance', 'Performance'], ['/cbb/bets', 'Bets'], ['/cbb/admin', 'Admin'],
-];
+const PAGES: [string, string][] = [['', 'Slate'], ['/rankings', 'Power Rankings'], ['/performance', 'Performance'], ['/bets', 'Bets'], ['/admin', 'Admin']];
 
 export function Nav() {
   const path = usePathname() ?? '/';
-  const cbb = path === '/cbb' || path.startsWith('/cbb/');
-  const links = cbb ? BASKETBALL : FOOTBALL;
-  const active = (href: string) => (href === '/' || href === '/cbb' ? path === href : path.startsWith(href));
+  const cur = SPORTS.find((s) => s.base && (path === s.base || path.startsWith(`${s.base}/`))) ?? SPORTS[0];
+  const active = (href: string) => (href === (cur.base || '/') ? path === href : path.startsWith(href));
   return (
     <>
       <div className="sport">
-        <Link href="/" className={!cbb ? 'on' : ''}>🏈 Football</Link>
-        <Link href="/cbb" className={cbb ? 'on' : ''}>🏀 Basketball</Link>
+        {SPORTS.map((s) => <Link key={s.key} href={s.base || '/'} className={cur.key === s.key ? 'on' : ''}>{s.label}</Link>)}
       </div>
       <nav>
-        {links.map(([href, label]) => (
-          <Link key={href} href={href} className={active(href) ? 'here' : ''}>{label}</Link>
-        ))}
+        {PAGES.map(([p, label]) => {
+          const href = `${cur.base}${p}` || '/';
+          return <Link key={href} href={href} className={active(href) ? 'here' : ''}>{label}</Link>;
+        })}
       </nav>
     </>
   );

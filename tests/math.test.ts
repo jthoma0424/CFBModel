@@ -197,3 +197,46 @@ test('opponent adjustment recovers offense and defense', () => {
   const mfo = fo.reduce((a, b) => a + b) / 4, mfd = fd.reduce((a, b) => a + b) / 4;
   for (let i = 0; i < 4; i++) { close(fo[i] - mfo, O[i] - mo, 0.01); close(fd[i] - mfd, D[i] - md, 0.01); }
 });
+
+import { evaluateMoneyline, fairPrice, gradeMoneyline, hockeyOutcome, evaluateTotalDist, impliedProb, possessions } from '../lib/model/math.ts';
+
+test('moneylines', () => {
+  close(impliedProb(-150), 0.6); close(impliedProb(150), 0.4);
+  assert.equal(fairPrice(0.6), -150); assert.equal(fairPrice(0.4), 150);
+  const e = evaluateMoneyline(0.6, -130, 110);
+  assert.equal(e.side, 'home'); close(e.ev, 0.6 * (100 / 130) - 0.4);
+  const f = evaluateMoneyline(0.4, -130, 110);
+  assert.equal(f.side, 'away'); close(f.prob, 0.6);
+  assert.equal(gradeMoneyline(1, 'home'), 'win'); assert.equal(gradeMoneyline(-2, 'home'), 'loss');
+});
+
+test('hockey Poisson model', () => {
+  const even = hockeyOutcome(3, 3);
+  close(even.pHome, 0.5, 1e-6); close(even.homeReg + even.awayReg + even.pTie, 1, 1e-6);
+  close(even.totals.reduce((a, b) => a + b, 0), 1, 1e-6);
+  close(even.expectedTotal, 6 + even.pTie, 1e-3); // a tie adds one goal
+  const fav = hockeyOutcome(3.5, 2.5);
+  assert.ok(fav.pHome > 0.6 && fav.pHome < 0.7, String(fav.pHome));
+  assert.ok(fav.homeBy2 < fav.homeReg);
+  // Whole-number total: pushes are possible and excluded from both sides
+  const t = evaluateTotalDist(even.totals, 6, -110, -110);
+  assert.ok(t.push > 0.05);
+  const t2 = evaluateTotalDist([0, 0, 0, 0, 0, 0, 0.5, 0.5], 6.5);
+  close(t2.prob, 0.5);
+  close(possessions(88, 10, 14, 20), 100.8);
+});
+
+import { parseSagarinPro, parseMoneyPuck } from '../lib/scrapers/parsers.ts';
+
+test('pro parsers: Sagarin and MoneyPuck', () => {
+  const nfl = parseSagarinPro(`<pre>  HOME ADVANTAGE=[  1.28]
+  1  Buffalo Bills           =  27.17   10   1   0   19.76(  17)   3  0  0 |   5  1  0 |   26.96    1 |   27.30    1 |
+  3  Los Angeles Rams        =  25.62    7   4   0   19.22(  23)   0  3  0 |   1  3  0 |   26.27    2 |   25.10    3 |</pre>`);
+  assert.equal(nfl.length, 2); assert.equal(nfl[0].team, 'Buffalo Bills'); close(nfl[0].rating, 26.96); close(nfl[1].rating, 26.27);
+  const nhl = parseSagarinPro(`  1  Carolina Hurricanes     =   4.97   22   7    3.88(  29)    3   2  |    7   5  |    5.05    1 |    4.90    2 |`);
+  assert.equal(nhl[0].team, 'Carolina Hurricanes'); close(nhl[0].rating, 5.05);
+  const mp = parseMoneyPuck(`team,season,name,team,position,situation,games_played,xGoalsFor,scoreVenueAdjustedxGoalsFor,goalsFor,xGoalsAgainst,scoreVenueAdjustedxGoalsAgainst,goalsAgainst
+MIN,2026,MIN,MIN,Team Level,all,32,113.25,116.31,115.0,87.49,85.44,75.0
+MIN,2026,MIN,MIN,Team Level,5on5,32,66.08,66.0,60,50,50,40`);
+  assert.equal(mp.length, 1); assert.equal(mp[0].team, 'MIN'); close(mp[0].xgf, 116.31); close(mp[0].xga, 85.44); assert.equal(mp[0].gp, 32);
+});

@@ -78,3 +78,45 @@ export function parseManualCsv(text: string): ScrapedRating[] {
   }
   return out;
 }
+
+/** Sagarin pro pages: rank, team, =, rating, W, L, (T), schedule, … PREDICTOR … */
+export function parseSagarinPro(html: string): ScrapedRating[] {
+  const text = html.includes('<') ? cheerio.load(html).root().text() : html;
+  const re = /^\s*(\d+)\s+(.+?)\s+=\s*(-?\d+\.\d+)\s+(\d+)\s+(\d+)(?:\s+(\d+))?\s+(-?\d+\.\d+)\(\s*(\d+)\)(.*)$/;
+  const out: ScrapedRating[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(re);
+    if (!m) continue;
+    const team = m[2].trim();
+    if (seen.has(team)) continue;
+    const parts = m[9].split('|').map((s) => s.trim());
+    const val = (i: number) => { const v = parseFloat((parts[i] ?? '').split(/\s+/)[0]); return Number.isFinite(v) ? v : null; };
+    const predictor = val(2), rating = parseFloat(m[3]);
+    seen.add(team);
+    out.push({ team, rating: predictor ?? rating, raw: { rating, predictor, golden_mean: val(3), recent: val(4) } });
+  }
+  return out;
+}
+
+
+/** MoneyPuck team expected goals (NHL), situation = all. MoneyPuck labels 2026-27 as 2026. */
+export function parseMoneyPuck(csv: string) {
+  const lines = csv.trim().split(/\r?\n/);
+  const head = lines[0].split(',');
+  const col = (n: string) => head.indexOf(n);
+  const iTeam = 0, iSit = col('situation'), iGp = col('games_played');
+  const iXf = col('scoreVenueAdjustedxGoalsFor') >= 0 ? col('scoreVenueAdjustedxGoalsFor') : col('xGoalsFor');
+  const iXa = col('scoreVenueAdjustedxGoalsAgainst') >= 0 ? col('scoreVenueAdjustedxGoalsAgainst') : col('xGoalsAgainst');
+  const iGf = col('goalsFor'), iGa = col('goalsAgainst');
+  const out: { team: string; gp: number; xgf: number; xga: number; gf: number; ga: number }[] = [];
+  for (const line of lines.slice(1)) {
+    const c = line.split(',');
+    if (c[iSit] !== 'all') continue;
+    const gp = Number(c[iGp]);
+    if (!(gp > 0)) continue;
+    out.push({ team: c[iTeam], gp, xgf: Number(c[iXf]), xga: Number(c[iXa]), gf: Number(c[iGf]), ga: Number(c[iGa]) });
+  }
+  return out;
+}
+

@@ -8,8 +8,14 @@ import { buildPredictions, computePowerRatings, gradeAll } from './model/compute
 import { db } from './supabase';
 import { addDays, cbbCurrentSeason, cbbSeasonGuess, etDate, syncCbbdRatings, syncCbbGames, syncCbbOdds, syncCbbPrior, syncCbbTeams, syncTorvik } from './cbb/ingest';
 import { buildCbbPredictions, computeCbbRatings, gradeCbb } from './cbb/model';
+import { LEAGUES, LEAGUE_INFO, addDays as proAddDays, etDate as proEtDate, leagueActive, proCurrentSeason, syncEspnPowerIndex, syncMoneyPuck, syncNbaBoxScores, syncProGames, syncProOdds, syncProTeams, syncSagarinPro, type League } from './pro/ingest';
+import { buildProPredictions, computeProRatings, gradePro } from './pro/model';
 
-export const JOBS = ['setup', 'cfbd', 'pbp', 'scrape', 'odds', 'model', 'daily', 'cbb_setup', 'cbb_daily', 'cbb_lines', 'cbb_model'] as const;
+export const JOBS = [
+  'setup', 'cfbd', 'pbp', 'scrape', 'odds', 'model', 'daily', 'cbb_setup', 'cbb_daily', 'cbb_lines', 'cbb_model',
+  'nfl_setup', 'nfl_daily', 'nfl_lines', 'nfl_model', 'nba_setup', 'nba_daily', 'nba_lines', 'nba_model',
+  'nhl_setup', 'nhl_daily', 'nhl_lines', 'nhl_model', 'pro_daily', 'pro_lines',
+] as const;
 export type JobName = (typeof JOBS)[number];
 
 let weekOverride: number | null = null;
@@ -45,6 +51,13 @@ export async function runJob(job: JobName, opts: { week?: number } = {}): Promis
 }
 
 async function runJobInner(job: JobName): Promise<any> {
+  const pro = job.match(/^(nfl|nba|nhl)_(setup|daily|lines|model)$/);
+  if (pro) return runProJob(pro[1] as League, pro[2] as 'setup' | 'daily' | 'lines' | 'model');
+  if (job === 'pro_daily' || job === 'pro_lines') {
+    const out: Record<string, unknown> = {};
+    for (const lg of LEAGUES) out[lg] = await runProJob(lg, job === 'pro_daily' ? 'daily' : 'lines');
+    return { ok: true, ...out };
+  }
   switch (job) {
     case 'setup':
       return runLogged('setup', async () => {
@@ -136,4 +149,57 @@ async function runCbbModel() {
   const ratings = await computeCbbRatings(season);
   const preds = await buildCbbPredictions(season);
   return { season, ...graded, ...ratings, ...preds };
+}
+
+// ---------------------------------------------------------------------------
+// NFL / NBA / NHL
+//   setup – teams + the season's schedule and results so far (+ NBA box scores)
+//   daily – recent/upcoming games, outside ratings, DraftKings lines, model
+//   lines – DraftKings lines + model only
+//   model – grade, rebuild ratings, update predictions (no outside calls)
+// ---------------------------------------------------------------------------
+async function proModel(league: League) {
+  const season = await proCurrentSeason(league);
+  const graded = await gradePro(league);
+  const ratings = await computeProRatings(league, season);
+  const preds = await buildProPredictions(league, season);
+  return { season, ...graded, ...ratings, ...preds };
+}
+
+async function runProJob(league: League, step: 'setup' | 'daily' | 'lines' | 'model'): Promise<any> {
+  const today = proEtDate();
+  const soft = <T,>(p: Promise<T>, key: string) => p.catch((e) => ({ [key]: e.message }));
+  if (step === 'setup') {
+    return runLogged(`${league}_setup`, async () => {
+      const teams = await syncProTeams(league);
+      const m0 = LEAGUE_INFO[league].seasonStartMonth, now = new Date();
+      const start = `${now.getUTCMonth() + 1 >= m0 ? now.getUTCFullYear() : now.getUTCFullYear() - 1}-${String(m0).padStart(2, '0')}-01`;
+      const games = await syncProGames(league, start, proAddDays(today, 10));
+      const boxes = league === 'nba' ? await syncNbaBoxScores(400) : {};
+      return { ...teams, from: start, ...games, ...boxes };
+    });
+  }
+  if (step === 'daily') {
+    const { count } = await db().from('pro_teams').select('id', { count: 'exact', head: true }).eq('league', league);
+    const out: Record<string, unknown> = {};
+    if (!count) out.setup = await runProJob(league, 'setup');
+    out.data = await runLogged(`${league}_data`, async () => {
+      const games = await syncProGames(league, proAddDays(today, -4), proAddDays(today, LEAGUE_INFO[league].windowDays + 3));
+      const season = await proCurrentSeason(league);
+      if (!(await leagueActive(league))) return { ...games, season, note: 'offseason: skipped ratings and odds' };
+      const boxes = league === 'nba' ? await soft(syncNbaBoxScores(150), 'boxError') : {};
+      const espn = league === 'nhl' ? await soft(syncMoneyPuck(season), 'moneypuckError') : await soft(syncEspnPowerIndex(league, season), 'espnIndexError');
+      const sag = await soft(syncSagarinPro(league, season), 'sagarinError');
+      return { season, ...games, ...boxes, ...espn, ...sag };
+    });
+    out.lines = await runProJob(league, 'lines');
+    return { ok: true, ...out };
+  }
+  if (step === 'lines') {
+    return runLogged(`${league}_lines`, async () => {
+      const odds = (await leagueActive(league)) ? await soft(syncProOdds(league), 'oddsError') : { odds: 'offseason: skipped (no credits used)' };
+      return { ...odds, ...(await proModel(league)) };
+    });
+  }
+  return runLogged(`${league}_model`, () => proModel(league));
 }

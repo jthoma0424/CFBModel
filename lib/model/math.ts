@@ -431,3 +431,80 @@ export function adjustPerPlay(rows: { off: number; def: number; value: number; w
   ids.forEach((id, i) => out.set(id, { o: s[2 + i], d: s[2 + n + i] }));
   return { mu: s[0], h: s[1], teams: out };
 }
+
+// ---------------------------------------------------------------------------
+// Pro leagues: moneylines, hockey (Poisson), possessions
+// ---------------------------------------------------------------------------
+/** Win probability implied by an American price (includes the book's margin). */
+export function impliedProb(price: number) { return 1 / (1 + payout(price)); }
+
+/** American price for a fair probability. */
+export function fairPrice(p: number) {
+  if (!(p > 0 && p < 1)) return null;
+  return p >= 0.5 ? -Math.round((100 * p) / (1 - p)) : Math.round((100 * (1 - p)) / p);
+}
+
+export type MoneylineEval = { side: 'home' | 'away'; prob: number; price: number; ev: number; fair: number; edge: number };
+
+/** Compare a model win probability to both moneyline prices; `fair` is the no-vig market probability. */
+export function evaluateMoneyline(pHome: number, homePrice: number, awayPrice: number): MoneylineEval {
+  const ih = impliedProb(homePrice), ia = impliedProb(awayPrice);
+  const fh = ih / (ih + ia);
+  const home = { side: 'home' as const, prob: pHome, price: homePrice, ev: pHome * payout(homePrice) - (1 - pHome), fair: fh, edge: pHome - fh };
+  const away = { side: 'away' as const, prob: 1 - pHome, price: awayPrice, ev: (1 - pHome) * payout(awayPrice) - pHome, fair: 1 - fh, edge: fh - pHome };
+  return home.ev >= away.ev ? home : away;
+}
+
+export function gradeMoneyline(margin: number, side: 'home' | 'away'): 'win' | 'loss' | 'push' {
+  if (margin === 0) return 'push';
+  return (margin > 0) === (side === 'home') ? 'win' : 'loss';
+}
+
+export function poissonPmf(k: number, lam: number) {
+  let p = Math.exp(-lam);
+  for (let i = 1; i <= k; i++) p *= lam / i;
+  return p;
+}
+
+/**
+ * Hockey game from expected regulation goals for each side (independent Poisson).
+ * Ties go to OT/shootout, won by home with probability lh / (lh + la), and add exactly
+ * one goal to the final score (an OT goal or the shootout goal). Returns win probabilities,
+ * the distribution of the final total, and puck-line (−1.5) cover probabilities.
+ */
+export function hockeyOutcome(lh: number, la: number, maxGoals = 16) {
+  lh = Math.max(0.05, lh); la = Math.max(0.05, la);
+  const ph = Array.from({ length: maxGoals + 1 }, (_, k) => poissonPmf(k, lh));
+  const pa = Array.from({ length: maxGoals + 1 }, (_, k) => poissonPmf(k, la));
+  const totals = new Array(2 * maxGoals + 2).fill(0);
+  let homeReg = 0, awayReg = 0, tie = 0, homeBy2 = 0, awayBy2 = 0;
+  for (let h = 0; h <= maxGoals; h++) for (let a = 0; a <= maxGoals; a++) {
+    const p = ph[h] * pa[a];
+    if (h > a) homeReg += p; else if (a > h) awayReg += p; else tie += p;
+    if (h - a >= 2) homeBy2 += p;
+    if (a - h >= 2) awayBy2 += p;
+    totals[h + a + (h === a ? 1 : 0)] += p;
+  }
+  // Renormalize away the tiny probability lost past maxGoals
+  const S = homeReg + awayReg + tie;
+  homeReg /= S; awayReg /= S; tie /= S; homeBy2 /= S; awayBy2 /= S;
+  for (let i = 0; i < totals.length; i++) totals[i] /= S;
+  const otHome = lh / (lh + la);
+  const pHome = homeReg + tie * otHome;
+  return { pHome, pAway: 1 - pHome, pTie: tie, homeReg, awayReg, homeBy2, awayBy2, totals, expectedTotal: totals.reduce((s, p, t) => s + p * t, 0) };
+}
+
+/** Totals bet against a discrete distribution of final totals (handles pushes on whole numbers). */
+export function evaluateTotalDist(dist: number[], line: number, overPrice = -110, underPrice = -110) {
+  let pOver = 0, pUnder = 0, pPush = 0;
+  dist.forEach((p, t) => { if (t > line) pOver += p; else if (t < line) pUnder += p; else pPush += p; });
+  const mean = dist.reduce((s, p, t) => s + p * t, 0);
+  const over = { side: 'over' as const, prob: pOver, ev: pOver * payout(overPrice) - pUnder, price: overPrice, edge: mean - line, push: pPush };
+  const under = { side: 'under' as const, prob: pUnder, ev: pUnder * payout(underPrice) - pOver, price: underPrice, edge: line - mean, push: pPush };
+  return over.ev >= under.ev ? over : under;
+}
+
+/** Basketball possessions from a team box score. */
+export function possessions(fga: number, oreb: number, tov: number, fta: number) {
+  return fga - oreb + tov + 0.44 * fta;
+}

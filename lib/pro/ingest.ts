@@ -119,40 +119,50 @@ export async function syncProTeams(league: League) {
   return { teams: rows.length };
 }
 
-/** Pull ESPN's scoreboard for a date range, 7 days per call. */
+/**
+ * Pull ESPN's scoreboard one day at a time (the feed rejects date ranges),
+ * six days in parallel.
+ */
 export async function syncProGames(league: League, from: string, to: string) {
   const known = new Set((await selectAll<any>((a, b) => db().from('pro_teams').select('id').eq('league', league).range(a, b))).map((t) => t.id));
-  let games = 0, calls = 0;
-  for (let start = from; start <= to; start = addDays(start, 7)) {
-    const end = addDays(start, 6) < to ? addDays(start, 6) : to;
-    const j = await getJson<any>(espnSite(league, `/scoreboard?dates=${ymd(start)}-${ymd(end)}&limit=500`));
-    calls++;
-    const rows: any[] = [];
-    for (const ev of j.events ?? []) {
-      const comp = ev.competitions?.[0];
-      const type = Number(ev.season?.type ?? comp?.type?.id ?? 2);
-      if (type !== 2 && type !== 3) continue; // skip preseason / all-star
-      const home = comp?.competitors?.find((c: any) => c.homeAway === 'home'), away = comp?.competitors?.find((c: any) => c.homeAway === 'away');
-      const hid = Number(home?.team?.id), aid = Number(away?.team?.id);
-      if (!known.has(hid) || !known.has(aid)) continue;
-      const st = ev.status ?? comp?.status ?? {};
-      const completed = !!st.type?.completed;
-      const period = Number(st.period ?? 0);
-      const reg = Number(ev.format?.regulation?.periods ?? comp?.format?.regulation?.periods ?? LEAGUE_INFO[league].regPeriods);
-      const detail = String(st.type?.detail ?? st.type?.shortDetail ?? '');
-      rows.push({
-        id: Number(ev.id), league, season: Number(ev.season?.year), season_type: type, week: league === 'nfl' ? num(ev.week?.number) : null,
-        start_date: ev.date, game_date: etDate(ev.date), neutral_site: !!comp?.neutralSite,
-        home_id: hid, away_id: aid, home_score: completed ? num(home?.score) : null, away_score: completed ? num(away?.score) : null,
-        status: st.type?.state ?? null, completed,
-        went_ot: completed && period > reg, went_so: completed && league === 'nhl' && (/SO/.test(detail) || period >= reg + 2),
-        updated_at: new Date().toISOString(),
-      });
+  const days: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const byId = new Map<number, any>();
+  let calls = 0;
+  const failed: string[] = [];
+  const work = [...days];
+  const worker = async () => {
+    for (let day = work.shift(); day; day = work.shift()) {
+      let j: any;
+      try { j = await getJson<any>(espnSite(league, `/scoreboard?dates=${ymd(day)}`)); calls++; }
+      catch { failed.push(day); continue; }
+      for (const ev of j.events ?? []) {
+        const comp = ev.competitions?.[0];
+        const type = Number(ev.season?.type ?? comp?.type?.id ?? 2);
+        if (type !== 2 && type !== 3) continue; // skip preseason / all-star
+        const home = comp?.competitors?.find((c: any) => c.homeAway === 'home'), away = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+        const hid = Number(home?.team?.id), aid = Number(away?.team?.id);
+        if (!known.has(hid) || !known.has(aid)) continue;
+        const st = ev.status ?? comp?.status ?? {};
+        const completed = !!st.type?.completed;
+        const period = Number(st.period ?? 0);
+        const reg = Number(ev.format?.regulation?.periods ?? comp?.format?.regulation?.periods ?? LEAGUE_INFO[league].regPeriods);
+        const detail = String(st.type?.detail ?? st.type?.shortDetail ?? '');
+        byId.set(Number(ev.id), {
+          id: Number(ev.id), league, season: Number(ev.season?.year), season_type: type, week: league === 'nfl' ? num(ev.week?.number) : null,
+          start_date: ev.date, game_date: etDate(ev.date), neutral_site: !!comp?.neutralSite,
+          home_id: hid, away_id: aid, home_score: completed ? num(home?.score) : null, away_score: completed ? num(away?.score) : null,
+          status: st.type?.state ?? null, completed,
+          went_ot: completed && period > reg, went_so: completed && league === 'nhl' && (/SO/.test(detail) || period >= reg + 2),
+          updated_at: new Date().toISOString(),
+        });
+      }
     }
-    await upsertChunked('pro_games', rows, 'id');
-    games += rows.length;
-  }
-  return { games, scoreboardCalls: calls };
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (failed.length === days.length) throw new Error(`ESPN scoreboard failed for every day (${from} to ${to})`);
+  await upsertChunked('pro_games', [...byId.values()], 'id');
+  return { games: byId.size, scoreboardCalls: calls, ...(failed.length ? { scoreboardDaysFailed: failed.length } : {}) };
 }
 
 /** NBA: possessions from box scores for finished games that don't have them yet. */
